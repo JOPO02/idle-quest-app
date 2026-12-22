@@ -7,16 +7,24 @@ autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
 
 // v1.1.0: 유실된 달토끼 대신 이터널 아이들(5월 버전 복원). productName/appId 는 그대로(바꾸면 userData 경로가 바뀌어 로그인·저장 유실)
-const GAME_URL = process.env.GAME_URL || 'https://jopo.kr/g/idle';   // 이터널 아이들 (방치형 RPG)
-const GAME_ORIGIN = new URL(GAME_URL).origin;
-const APP_TITLE = 'ETERNAL IDLE';
+// v1.2.0: 게임 고르기 — 타이틀바 버튼·트레이 메뉴에서 바꿈, 고른 게임은 window-state.json 의 game 에 기억
+const SITE = process.env.GAME_SITE || 'https://jopo.kr';
+const GAMES = [
+  { key: 'idle',    path: '/g/idle',    title: 'ETERNAL IDLE', label: '이터널 아이들' },
+  { key: 'company', path: '/g/company', title: '조포 컴퍼니',  label: '조포 컴퍼니' }
+];
+const GAME_ORIGIN = new URL(SITE).origin;
+let currentGame = 'idle';
+const gameOf = (key) => GAMES.find(g => g.key === key) || GAMES[0];
+const gameUrl = () => SITE + gameOf(currentGame).path;
+const APP_TITLE = 'IDLE QUEST';
 
 // ─── 창 상태 기억 (위치·크기·항상 위) — userData/window-state.json, 실패해도 기본값으로 시작 ───
 const STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
 function loadWindowState() {
   try {
     const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    const out = { alwaysOnTop: !!st.alwaysOnTop };
+    const out = { alwaysOnTop: !!st.alwaysOnTop, game: GAMES.some(g => g.key === st.game) ? st.game : 'idle' };
     if ([st.x, st.y, st.w, st.h].every(Number.isFinite)) {
       // 저장된 위치가 지금 모니터 작업 영역 안일 때만 복원 (모니터 구성이 바뀐 경우 대비)
       const wa = screen.getDisplayMatching({ x: st.x, y: st.y, width: st.w, height: st.h }).workArea;
@@ -32,7 +40,7 @@ function saveWindowState() {
   try {
     if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
     const b = mainWindow.getContentBounds();
-    winState = { x: b.x, y: b.y, w: b.width, h: b.height, alwaysOnTop: mainWindow.isAlwaysOnTop() };
+    winState = { x: b.x, y: b.y, w: b.width, h: b.height, alwaysOnTop: mainWindow.isAlwaysOnTop(), game: currentGame };
     fs.writeFileSync(STATE_FILE, JSON.stringify(winState));
   } catch (e) { /* 저장 실패는 무시 */ }
 }
@@ -51,7 +59,7 @@ function isAllowedInApp(url) {
   try {
     const u = new URL(url);
     if (u.origin !== GAME_ORIGIN) return false;
-    return u.pathname === new URL(GAME_URL).pathname
+    return GAMES.some(g => g.path === u.pathname)
       || u.pathname === '/login' || u.pathname === '/register' || u.pathname === '/logout';
   } catch (e) { return false; }
 }
@@ -65,12 +73,13 @@ let tray = null;
 
 function createWindow() {
   try { winState = loadWindowState(); } catch (e) { winState = { alwaysOnTop: false }; }
+  currentGame = winState.game || 'idle';
   mainWindow = new BrowserWindow({
     width: winState.w || WIN_W,
     height: winState.h || WIN_H,
     ...(Number.isFinite(winState.x) ? { x: winState.x, y: winState.y } : {}),
     alwaysOnTop: !!winState.alwaysOnTop,
-    title: APP_TITLE,
+    title: gameOf(currentGame).title,
     minWidth: 200,                 // 작게 줄이면 화면 전체가 같은 비율로 축소됨 (fitZoom)
     minHeight: 340,
     resizable: true,
@@ -82,7 +91,8 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false   // 최소화·트레이로 숨겨도 방치형 게임이 계속 돌게
     },
     show: false                    // 로드 끝나면 ready-to-show로 깜빡임 방지
   });
@@ -130,10 +140,7 @@ function createWindow() {
     if (allowClose) return;
     e.preventDefault();
     saveWindowState();
-    const wc = mainWindow.webContents;
-    wc.executeJavaScript('window.dispatchEvent(new Event("beforeunload"))').catch(() => {});   // 로컬 저장
-    const flush = wc.executeJavaScript("typeof window.__cfFlush === 'function' ? window.__cfFlush() : null").catch(() => {});
-    Promise.race([flush, new Promise(r => setTimeout(r, 3000))])
+    Promise.race([flushGame(), new Promise(r => setTimeout(r, 3000))])
       .finally(() => { allowClose = true; if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); });
   });
   mainWindow.on('moved', scheduleSaveState);
@@ -156,7 +163,7 @@ function createWindow() {
     session.clearStorageData({ storages: ['serviceworkers'] }),
     session.clearCache(),
   ]).catch(() => {}).finally(() => {
-    mainWindow.loadURL(GAME_URL);
+    mainWindow.loadURL(gameUrl());
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -180,12 +187,38 @@ function createWindow() {
   mainWindow.webContents.on('did-navigate', (event, url) => {
     try {
       const u = new URL(url);
-      if (u.origin === GAME_ORIGIN && (u.pathname === '/' || u.pathname === '/home')) mainWindow.loadURL(GAME_URL);
+      if (u.origin === GAME_ORIGIN && (u.pathname === '/' || u.pathname === '/home')) mainWindow.loadURL(gameUrl());
+      const g = GAMES.find(x => x.path === u.pathname);
+      if (g) mainWindow.setTitle(g.title);
     } catch (e) {}
   });
 
   mainWindow.on('closed', () => { mainWindow = null; });
 }
+
+// 지금 게임 진행을 브라우저 저장 + 계정 저장 (이터널 아이들 __cfFlush, 조포 컴퍼니 coServerSave)
+function flushGame() {
+  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve();
+  const wc = mainWindow.webContents;
+  wc.executeJavaScript('window.dispatchEvent(new Event("beforeunload"))').catch(() => {});
+  return wc.executeJavaScript(`(async () => {
+    if (typeof window.__cfFlush === 'function') await window.__cfFlush();
+    if (window.coServerSave) { window.coServerSave.flush(); await new Promise(r => setTimeout(r, 1500)); }
+  })()`).catch(() => {});
+}
+
+function switchGame(key) {
+  if (!mainWindow || key === currentGame || !GAMES.some(g => g.key === key)) return;
+  Promise.race([flushGame(), new Promise(r => setTimeout(r, 3000))]).finally(() => {
+    currentGame = key;
+    saveWindowState();
+    buildTrayMenu();
+    if (tray) tray.setToolTip(gameOf(key).title + ' - ' + APP_TITLE + ' v' + app.getVersion());
+    mainWindow.setTitle(gameOf(key).title);
+    mainWindow.loadURL(gameUrl());
+  });
+}
+const gameMenuItems = () => GAMES.map(g => ({ label: g.label, type: 'radio', checked: g.key === currentGame, click: () => switchGame(g.key) }));
 
 function createTray() {
   const iconPath = path.join(__dirname, 'assets', 'tray.png');
@@ -194,7 +227,7 @@ function createTray() {
   catch (e) { icon = nativeImage.createEmpty(); }
 
   tray = new Tray(icon);
-  tray.setToolTip(APP_TITLE + ' v' + app.getVersion());
+  tray.setToolTip(gameOf(currentGame).title + ' - ' + APP_TITLE + ' v' + app.getVersion());
   buildTrayMenu();
   tray.on('click', () => {
     if (mainWindow) {
@@ -209,6 +242,7 @@ function buildTrayMenu() {
     { label: '버전 ' + app.getVersion(), enabled: false },
     { type: 'separator' },
     { label: '게임 열기', click: () => { if (mainWindow) mainWindow.show(); } },
+    { label: '게임 고르기', submenu: gameMenuItems() },
     { label: '새로고침 (Ctrl+R)', accelerator: 'CmdOrCtrl+R',
       click: () => { if (mainWindow) mainWindow.webContents.reload(); } },
     { label: '개발자 도구 (F12)',
@@ -239,6 +273,10 @@ ipcMain.on('window-maximize', () => {
 });
 ipcMain.on('window-close', () => mainWindow?.close());
 ipcMain.on('window-hide-to-tray', () => mainWindow?.hide());
+ipcMain.on('pick-game', () => {   // 타이틀바 "게임" 버튼 → 바로 아래에 메뉴
+  if (!mainWindow) return;
+  Menu.buildFromTemplate(gameMenuItems()).popup({ window: mainWindow, x: 4, y: 18 });
+});
 
 // ─── 자동 업데이트 (electron-updater + GitHub Releases) ───
 function setupAutoUpdater() {

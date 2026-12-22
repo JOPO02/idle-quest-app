@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronApi', {
   maximize:     () => ipcRenderer.send('window-maximize'),
   close:        () => ipcRenderer.send('window-close'),
   hideToTray:   () => ipcRenderer.send('window-hide-to-tray'),
+  pickGame:     () => ipcRenderer.send('pick-game'),
   isElectron:   true
 });
 
@@ -20,12 +21,13 @@ window.addEventListener('DOMContentLoaded', () => {
     height: 18px;
     background: rgba(20, 14, 36, 0.7);
     backdrop-filter: blur(4px);
-    display: flex; align-items: center; justify-content: flex-end;
+    display: flex; align-items: center; justify-content: space-between;
     z-index: 999999;
     -webkit-app-region: drag;
     user-select: none;
   `;
   bar.innerHTML = `
+    <button id="__t-game" title="게임 고르기" style="-webkit-app-region:no-drag; height:18px; padding:0 8px; background:transparent; border:none; color:#B5AEEE; font-size:10px; line-height:18px; cursor:pointer; font-family:inherit;">게임 바꾸기 ▾</button>
     <div style="-webkit-app-region:no-drag; display:flex;">
       <button id="__t-min" title="최소화" style="${btn()}">─</button>
       <button id="__t-close" title="닫기" style="${btn(true)}">✕</button>
@@ -34,6 +36,7 @@ window.addEventListener('DOMContentLoaded', () => {
   document.body.appendChild(bar);
   document.body.style.paddingTop = '18px';
 
+  document.getElementById('__t-game').onclick = () => window.electronApi.pickGame();
   document.getElementById('__t-min').onclick = () => window.electronApi.minimize();
   document.getElementById('__t-close').onclick = () => window.electronApi.close();
 });
