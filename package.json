@@ -1,6 +1,6 @@
 {
   "name": "idle-quest-app",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "IDLE QUEST 데스크탑 앱 (jopo.kr) — 이터널 아이들·조포 컴퍼니를 작은 창으로 띄워두는 방치형 게임",
   "main": "main.js",
   "author": "JOPO",

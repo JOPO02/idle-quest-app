@@ -24,7 +24,8 @@ const STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
 function loadWindowState() {
   try {
     const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    const out = { alwaysOnTop: !!st.alwaysOnTop, game: GAMES.some(g => g.key === st.game) ? st.game : 'idle' };
+    const out = { alwaysOnTop: !!st.alwaysOnTop, game: GAMES.some(g => g.key === st.game) ? st.game : 'idle',
+      scale: (st.scale && typeof st.scale === 'object') ? st.scale : {} };
     if ([st.x, st.y, st.w, st.h].every(Number.isFinite)) {
       // 저장된 위치가 지금 모니터 작업 영역 안일 때만 복원 (모니터 구성이 바뀐 경우 대비)
       const wa = screen.getDisplayMatching({ x: st.x, y: st.y, width: st.w, height: st.h }).workArea;
@@ -40,7 +41,7 @@ function saveWindowState() {
   try {
     if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
     const b = mainWindow.getContentBounds();
-    winState = { x: b.x, y: b.y, w: b.width, h: b.height, alwaysOnTop: mainWindow.isAlwaysOnTop(), game: currentGame };
+    winState = { x: b.x, y: b.y, w: b.width, h: b.height, alwaysOnTop: mainWindow.isAlwaysOnTop(), game: currentGame, scale: userScale };
     fs.writeFileSync(STATE_FILE, JSON.stringify(winState));
   } catch (e) { /* 저장 실패는 무시 */ }
 }
@@ -70,10 +71,14 @@ const WIN_H = 800;
 
 let mainWindow = null;
 let tray = null;
+// 게임별 글자 크기 배율 (Ctrl+= / Ctrl+- 로 0.7~1.8, Ctrl+0 으로 1) — window-state.json 의 scale
+let userScale = {};
+const scaleOf = () => userScale[currentGame] || 1;
 
 function createWindow() {
   try { winState = loadWindowState(); } catch (e) { winState = { alwaysOnTop: false }; }
   currentGame = winState.game || 'idle';
+  userScale = winState.scale || {};
   mainWindow = new BrowserWindow({
     width: winState.w || WIN_W,
     height: winState.h || WIN_H,
@@ -107,11 +112,7 @@ function createWindow() {
     const isReload = (ctrl && input.key.toLowerCase() === 'r') || input.key === 'F5';
     const isDevTools = input.key === 'F12' || input.code === 'F12'
                        || (ctrl && input.shift && input.key.toLowerCase() === 'i');
-    if (ctrl && input.key === '0') {   // 기본 크기(390×800)로 되돌리기
-      mainWindow.setContentSize(WIN_W, WIN_H);
-      event.preventDefault();
-      return;
-    }
+    // Ctrl+1/2·Ctrl+=/-/0 은 preload 의 keydown 이 'switch-game'·'zoom' 으로 보냄
     if (ctrl && input.shift && input.key.toLowerCase() === 't') {   // 항상 위 토글
       setAlwaysOnTop(!mainWindow.isAlwaysOnTop());
       event.preventDefault();
@@ -147,12 +148,14 @@ function createWindow() {
   mainWindow.on('resized', scheduleSaveState);
 
   // 창 크기에 맞춰 게임 화면 전체를 확대/축소 — 기본 390×800 이 100%, 줄이면 그대로 작아짐
-  function fitZoom() {
+  // 이터널 아이들은 한 화면에 맞춰야 해서 폭·높이 둘 다, 조포 컴퍼니는 스크롤되니 폭만 보고 조금 크게(360 기준)
+  fitZoom = function () {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const [w, h] = mainWindow.getContentSize();
-    const z = Math.max(0.45, Math.min(1.6, Math.min(w / WIN_W, h / WIN_H)));
+    const base = currentGame === 'company' ? Math.max(0.9, w / 360) : Math.min(w / WIN_W, h / WIN_H);
+    const z = Math.max(0.45, Math.min(2.2, base * scaleOf()));
     mainWindow.webContents.setZoomFactor(z);
-  }
+  };
   mainWindow.on('resize', fitZoom);
   mainWindow.webContents.on('did-finish-load', fitZoom);
   mainWindow.webContents.on('did-navigate-in-page', fitZoom);
@@ -189,12 +192,17 @@ function createWindow() {
       const u = new URL(url);
       if (u.origin === GAME_ORIGIN && (u.pathname === '/' || u.pathname === '/home')) mainWindow.loadURL(gameUrl());
       const g = GAMES.find(x => x.path === u.pathname);
-      if (g) mainWindow.setTitle(g.title);
+      if (g && g.key !== currentGame) { currentGame = g.key; saveWindowState(); buildTrayMenu(); }
+      if (g) { mainWindow.setTitle(g.title); fitZoom(); }
     } catch (e) {}
   });
 
+  // 페이지의 "나갈까요?"(beforeunload)는 앱에선 물어볼 창이 없어 이동·닫기가 조용히 취소됨 → 진행은 flushGame 으로 이미 저장하니 그냥 진행
+  mainWindow.webContents.on('will-prevent-unload', (e) => e.preventDefault());
+  mainWindow.on('page-title-updated', (e) => { e.preventDefault(); mainWindow.setTitle(gameOf(currentGame).title); });
   mainWindow.on('closed', () => { mainWindow = null; });
 }
+let fitZoom = () => {};
 
 // 지금 게임 진행을 브라우저 저장 + 계정 저장 (이터널 아이들 __cfFlush, 조포 컴퍼니 coServerSave)
 function flushGame() {
@@ -215,6 +223,7 @@ function switchGame(key) {
     buildTrayMenu();
     if (tray) tray.setToolTip(gameOf(key).title + ' - ' + APP_TITLE + ' v' + app.getVersion());
     mainWindow.setTitle(gameOf(key).title);
+    fitZoom();
     mainWindow.loadURL(gameUrl());
   });
 }
@@ -273,9 +282,12 @@ ipcMain.on('window-maximize', () => {
 });
 ipcMain.on('window-close', () => mainWindow?.close());
 ipcMain.on('window-hide-to-tray', () => mainWindow?.hide());
-ipcMain.on('pick-game', () => {   // 타이틀바 "게임" 버튼 → 바로 아래에 메뉴
+ipcMain.on('switch-game', (e, key) => switchGame(key));   // 맨 위 막대의 게임 목록·Ctrl+1/2
+ipcMain.on('zoom', (e, d) => {   // 글자 크기: 1 키움, -1 줄임, 0 기본 크기(390×800)·기본 배율
   if (!mainWindow) return;
-  Menu.buildFromTemplate(gameMenuItems()).popup({ window: mainWindow, x: 4, y: 18 });
+  if (d === 0) { delete userScale[currentGame]; mainWindow.setContentSize(WIN_W, WIN_H); }
+  else userScale[currentGame] = Math.round(Math.max(0.7, Math.min(1.8, scaleOf() + (d > 0 ? 0.1 : -0.1))) * 10) / 10;
+  fitZoom(); saveWindowState();
 });
 
 // ─── 자동 업데이트 (electron-updater + GitHub Releases) ───
