@@ -11,13 +11,13 @@ contextBridge.exposeInMainWorld('electronApi', {
   isElectron:   true
 });
 
-// v1.2.1: 맨 위 막대 28px — 왼쪽 게임 고르기(화면 안에 그리는 목록, Windows 기본 팝업 메뉴는 눌러도 안 바뀌던 문제),
-// 가운데 끌어서 창 이동, 오른쪽 최소화·닫기. 막대 높이는 --gt-h 로 페이지에 알려 sticky 요소가 막대 밑으로 오게 함
+// 맨 위 막대 28px — 왼쪽 게임 이름(게임이 2개 이상일 때만 누르면 목록), 가운데 끌어서 창 이동, 오른쪽 최소화·닫기.
+// 막대 높이는 --gt-h 로 페이지에 알려 sticky 요소가 막대 밑으로 오게 함. v1.3.0: 조포 컴퍼니 전용, 스크롤바 숨김
 const BAR_H = 28;
 const GAMES = [
-  { key: 'idle',    path: '/g/idle',    label: '이터널 아이들', keyHint: 'Ctrl+1' },
-  { key: 'company', path: '/g/company', label: '조포 컴퍼니',  keyHint: 'Ctrl+2' }
+  { key: 'company', path: '/g/company', label: '조포 컴퍼니', keyHint: 'Ctrl+1' }
 ];
+const MULTI = GAMES.length > 1;
 
 window.addEventListener('DOMContentLoaded', () => {
   document.documentElement.classList.add('electron');
@@ -26,11 +26,14 @@ window.addEventListener('DOMContentLoaded', () => {
   const style = document.createElement('style');
   style.textContent = `
     html.electron { --gt-h: ${BAR_H}px !important; }
+    html.electron ::-webkit-scrollbar { width: 0 !important; height: 0 !important; }   /* 스크롤은 휠로, 막대는 안 보이게 */
+    html.electron { scrollbar-width: none; }
     #__eb { position: fixed; top: 0; left: 0; right: 0; height: ${BAR_H}px; z-index: 2147483000; display: flex; align-items: stretch;
       background: rgba(20, 14, 36, 0.92); color: #d9d4ff; font: 600 13px/1 -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif; user-select: none; }
     #__eb button { -webkit-app-region: no-drag; background: transparent; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0 12px; }
     #__eb button:hover { background: rgba(255, 255, 255, 0.1); }
     #__eb-game { display: flex; align-items: center; gap: 6px; }
+    #__eb-name { display: flex; align-items: center; padding: 0 12px; -webkit-app-region: drag; }
     #__eb-game i { font-style: normal; font-size: 10px; opacity: 0.7; }
     #__eb-drag { flex: 1; -webkit-app-region: drag; }
     #__eb-close:hover { background: #c4314b !important; color: #fff; }
@@ -48,7 +51,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const bar = document.createElement('div');
   bar.id = '__eb';
   bar.innerHTML = `
-    <button id="__eb-game" title="게임 고르기">${cur ? cur.label : '게임 고르기'} <i>▼</i></button>
+    ${MULTI ? `<button id="__eb-game" title="게임 고르기">${cur ? cur.label : '게임 고르기'} <i>▼</i></button>`
+            : `<span id="__eb-name">${GAMES[0].label}</span>`}
     <div id="__eb-drag"></div>
     <button id="__eb-min" title="최소화">─</button>
     <button id="__eb-close" title="닫기">✕</button>`;
@@ -62,7 +66,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // 주의: preload 안에서는 window.electronApi 가 없음(contextBridge 는 페이지 쪽에만 보임) → ipcRenderer 를 직접 씀
   const send = (ch, arg) => ipcRenderer.send(ch, arg);
-  document.getElementById('__eb-game').onclick = (e) => { e.stopPropagation(); list.hidden = !list.hidden; };
+  if (MULTI) document.getElementById('__eb-game').onclick = (e) => { e.stopPropagation(); list.hidden = !list.hidden; };
   list.onclick = (e) => {
     const b = e.target.closest('button[data-key]');
     if (!b) return;
@@ -73,11 +77,11 @@ window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') list.hidden = true; });
   document.getElementById('__eb-min').onclick = () => send('window-minimize');
   document.getElementById('__eb-close').onclick = () => send('window-close');
-  // 단축키: Ctrl+1/2 게임 바꾸기, Ctrl+= / Ctrl+- 글자 크기, Ctrl+0 기본 크기 (캡처 단계라 게임이 키를 막아도 동작)
+  // 단축키: (게임 여러 개일 때) Ctrl+1~ 게임 바꾸기, Ctrl+= / Ctrl+- 글자 크기, Ctrl+0 기본 크기 (캡처 단계라 게임이 키를 막아도 동작)
   window.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     let hit = true;
-    if (!e.shiftKey && (e.key === '1' || e.key === '2')) send('switch-game', GAMES[Number(e.key) - 1].key);
+    if (MULTI && !e.shiftKey && /^[1-9]$/.test(e.key) && GAMES[Number(e.key) - 1]) send('switch-game', GAMES[Number(e.key) - 1].key);
     else if (e.key === '=' || e.key === '+') send('zoom', 1);
     else if (e.key === '-') send('zoom', -1);
     else if (!e.shiftKey && e.key === '0') send('zoom', 0);

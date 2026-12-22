@@ -7,14 +7,14 @@ autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
 
 // v1.1.0: 유실된 달토끼 대신 이터널 아이들(5월 버전 복원). productName/appId 는 그대로(바꾸면 userData 경로가 바뀌어 로그인·저장 유실)
-// v1.2.0: 게임 고르기 — 타이틀바 버튼·트레이 메뉴에서 바꿈, 고른 게임은 window-state.json 의 game 에 기억
+// v1.3.0 (2026-12-22): 이터널 아이들·코스믹 포지는 사이트에서 빠짐 → 조포 컴퍼니 전용. (게임 고르기는 v1.2.x, 태그 v1.2.1 에 보관)
+// GAMES 목록 구조는 남겨 둠 — 게임이 다시 늘면 항목만 추가
 const SITE = process.env.GAME_SITE || 'https://jopo.kr';
 const GAMES = [
-  { key: 'idle',    path: '/g/idle',    title: 'ETERNAL IDLE', label: '이터널 아이들' },
-  { key: 'company', path: '/g/company', title: '조포 컴퍼니',  label: '조포 컴퍼니' }
+  { key: 'company', path: '/g/company', title: '조포 컴퍼니', label: '조포 컴퍼니' }
 ];
 const GAME_ORIGIN = new URL(SITE).origin;
-let currentGame = 'idle';
+let currentGame = 'company';
 const gameOf = (key) => GAMES.find(g => g.key === key) || GAMES[0];
 const gameUrl = () => SITE + gameOf(currentGame).path;
 const APP_TITLE = 'IDLE QUEST';
@@ -24,7 +24,7 @@ const STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
 function loadWindowState() {
   try {
     const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    const out = { alwaysOnTop: !!st.alwaysOnTop, game: GAMES.some(g => g.key === st.game) ? st.game : 'idle',
+    const out = { alwaysOnTop: !!st.alwaysOnTop, game: GAMES.some(g => g.key === st.game) ? st.game : GAMES[0].key,
       scale: (st.scale && typeof st.scale === 'object') ? st.scale : {} };
     if ([st.x, st.y, st.w, st.h].every(Number.isFinite)) {
       // 저장된 위치가 지금 모니터 작업 영역 안일 때만 복원 (모니터 구성이 바뀐 경우 대비)
@@ -77,7 +77,7 @@ const scaleOf = () => userScale[currentGame] || 1;
 
 function createWindow() {
   try { winState = loadWindowState(); } catch (e) { winState = { alwaysOnTop: false }; }
-  currentGame = winState.game || 'idle';
+  currentGame = winState.game || GAMES[0].key;
   userScale = winState.scale || {};
   mainWindow = new BrowserWindow({
     width: winState.w || WIN_W,
@@ -251,7 +251,6 @@ function buildTrayMenu() {
     { label: '버전 ' + app.getVersion(), enabled: false },
     { type: 'separator' },
     { label: '게임 열기', click: () => { if (mainWindow) mainWindow.show(); } },
-    { label: '게임 고르기', submenu: gameMenuItems() },
     { label: '새로고침 (Ctrl+R)', accelerator: 'CmdOrCtrl+R',
       click: () => { if (mainWindow) mainWindow.webContents.reload(); } },
     { label: '개발자 도구 (F12)',
